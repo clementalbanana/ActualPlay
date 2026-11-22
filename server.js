@@ -126,9 +126,42 @@ app.post('/upload', (req, res, next) => {
 // --- État du Jeu & Gestion des "Sessions" ---
 let gameState = {
     players: [],
-    boss: { name: "Mon boss", hp: 0, maxHp: 0 },
+    // [{ id, name, hp, maxHp, visible, customStats: [{ name, current, max, color }] }]
+    bosses: [],
     currentImage: null
 };
+let nextBossId = 1;
+
+// Normalise une barre de stat perso reçue du client (boss).
+function sanitizeStat(stat) {
+    if (!stat || typeof stat !== 'object') return null;
+    const max = Math.max(1, parseInt(stat.max, 10) || 1);
+    const current = Math.min(max, Math.max(0, parseInt(stat.current, 10) || 0));
+    return {
+        name: String(stat.name || 'Stat').slice(0, 40),
+        current,
+        max,
+        color: /^#[0-9a-f]{6}$/i.test(stat.color) ? stat.color : '#4F46E5'
+    };
+}
+
+function createBoss(data = {}) {
+    const boss = { id: nextBossId++, name: 'Nouveau boss', hp: 10, maxHp: 10, visible: true, customStats: [] };
+    applyBossUpdate(boss, data);
+    return boss;
+}
+
+// N'applique que les champs connus et valides : le reste est ignoré.
+function applyBossUpdate(boss, data) {
+    if (!data || typeof data !== 'object') return;
+    if (typeof data.name === 'string') boss.name = data.name.slice(0, 60);
+    const hp = parseInt(data.hp, 10);
+    if (!isNaN(hp)) boss.hp = Math.max(0, hp);
+    const maxHp = parseInt(data.maxHp, 10);
+    if (!isNaN(maxHp)) boss.maxHp = Math.max(0, maxHp);
+    if (typeof data.visible === 'boolean') boss.visible = data.visible;
+    if (Array.isArray(data.customStats)) boss.customStats = data.customStats.map(sanitizeStat).filter(Boolean);
+}
 let claimedCharacters = {}; // socket.id -> player.id
 
 // --- Persistance des fiches de personnages ---
@@ -176,7 +209,8 @@ function upsertSavedCharacter(player) {
         customStats: player.customStats || [],
         isPublic: !!player.isPublic,
         googleDocId: player.googleDocId || null,
-        description: player.description || ''
+        description: player.description || '',
+        macros: player.macros || []
     };
     const idx = savedCharacters.findIndex(c => c.id === player.id);
     if (idx === -1) savedCharacters.push(entry);
@@ -196,6 +230,50 @@ function nextCharacterId() {
         ...savedCharacters.map(c => c.id)
     ];
     return ids.length > 0 ? Math.max(...ids) + 1 : 1;
+}
+
+// --- Macros de dés (préréglages) ---
+// Format : { name, dice: [{ type: 'd20', qty: 1 }], modifier }
+const DIE_TYPES = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'];
+const MAX_MACROS = 30;
+
+function sanitizeMacros(macros) {
+    if (!Array.isArray(macros)) return [];
+    return macros.slice(0, MAX_MACROS).map((macro) => {
+        if (!macro || typeof macro !== 'object') return null;
+        const dice = (Array.isArray(macro.dice) ? macro.dice : [])
+            .filter(d => d && DIE_TYPES.includes(d.type))
+            .map(d => ({ type: d.type, qty: Math.min(50, Math.max(1, parseInt(d.qty, 10) || 1)) }));
+        const modifier = parseInt(macro.modifier, 10) || 0;
+        const name = String(macro.name || '').trim().slice(0, 40);
+        if (!name || (dice.length === 0 && modifier === 0)) return null;
+        return { name, dice, modifier };
+    }).filter(Boolean);
+}
+
+// Les macros du MJ ne sont liées à aucun personnage : fichier dédié.
+const gmMacrosFile = process.env.GM_MACROS_FILE || path.join(dataDir, 'gm-macros.json');
+
+function loadGmMacros() {
+    try {
+        if (fs.existsSync(gmMacrosFile)) {
+            const raw = fs.readFileSync(gmMacrosFile, 'utf-8').trim();
+            return sanitizeMacros(raw ? JSON.parse(raw) : []);
+        }
+    } catch (err) {
+        console.error('Erreur de lecture de gm-macros.json:', err);
+    }
+    return [];
+}
+
+let gmMacros = loadGmMacros();
+
+function persistGmMacros() {
+    try {
+        fs.writeFileSync(gmMacrosFile, JSON.stringify(gmMacros, null, 2));
+    } catch (err) {
+        console.error('Erreur d\'écriture de gm-macros.json:', err);
+    }
 }
 
 // Vue "publique" d'une fiche : uniquement les champs affichables, jamais de
@@ -342,7 +420,8 @@ io.on('connection', (socket) => {
                     customStats: saved.customStats || [],
                     isPublic: !!saved.isPublic,
                     googleDocId: saved.googleDocId || null,
-                    description: saved.description || ''
+                    description: saved.description || '',
+                    macros: saved.macros || []
                 };
             } else {
                 player = {
@@ -352,7 +431,8 @@ io.on('connection', (socket) => {
                     customStats: [],
                     isPublic: false,
                     googleDocId: null,
-                    description: ''
+                    description: '',
+                    macros: []
                 };
             }
             gameState.players.push(player);
@@ -371,6 +451,7 @@ io.on('connection', (socket) => {
         player.maxHp = parseInt(playerData.hp_max, 10) || player.maxHp;
         player.gold = parseInt(playerData.gold, 10) || player.gold;
         if (playerData.customStats) player.customStats = playerData.customStats;
+        if (Array.isArray(playerData.macros)) player.macros = sanitizeMacros(playerData.macros);
         if (typeof playerData.isPublic === 'boolean') player.isPublic = playerData.isPublic;
         if (typeof playerData.googleDocId === 'string') {
             player.googleDocId = extractDocId(playerData.googleDocId) || null;
@@ -470,14 +551,40 @@ io.on('connection', (socket) => {
         if (player) rollerName = player.name;
         else if (data.player) rollerName = data.player;
 
-        const diceData = { player: rollerName, results, modifier: constantModifier, total };
+        // Critique : au moins un d100 a fait 5 ou moins -> effet critique sur l'overlay.
+        const critical = results.some(r => r.type === 'd100' && r.value <= 5);
+        const label = typeof data.label === 'string' ? data.label.trim().slice(0, 40) : '';
+        const diceData = { player: rollerName, results, modifier: constantModifier, total, critical, label };
         io.emit('diceRolled', diceData);
     }));
 
     // --- MODÉRATION MJ ---
-    socket.on('updateBoss', guarded((bossData) => {
-        gameState.boss = { ...gameState.boss, ...bossData };
+    socket.on('addBoss', guarded((bossData) => {
+        gameState.bosses.push(createBoss(bossData));
         broadcastGameState();
+    }));
+
+    socket.on('updateBoss', guarded((bossData) => {
+        const boss = bossData && gameState.bosses.find(b => b.id === bossData.id);
+        if (!boss) return;
+        applyBossUpdate(boss, bossData);
+        broadcastGameState();
+    }));
+
+    socket.on('removeBoss', guarded((bossId) => {
+        gameState.bosses = gameState.bosses.filter(b => b.id !== bossId);
+        broadcastGameState();
+    }));
+
+    socket.on('getGmMacros', guarded(() => {
+        socket.emit('gmMacros', gmMacros);
+    }));
+
+    socket.on('saveGmMacros', guarded((macros) => {
+        gmMacros = sanitizeMacros(macros);
+        persistGmMacros();
+        // Diffusé uniquement aux sockets connectées (autres onglets MJ éventuels)
+        io.sockets.sockets.forEach(s => { if (s.data.authed) s.emit('gmMacros', gmMacros); });
     }));
 
     socket.on('listImages', guarded(() => {

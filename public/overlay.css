@@ -11,15 +11,24 @@ body {
 }
 
 /* --- Boss --- */
-#boss-container {
+#boss-list {
     position: absolute;
     top: 20px;
     left: 50%;
     transform: translateX(-50%);
-    width: 600px;
+    width: 90vw;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 20px;
+    z-index: 10;
+}
+
+.boss-card {
+    flex: 0 1 600px;
+    min-width: 0;
     box-sizing: border-box;
     text-align: center;
-    z-index: 10;
     /* Même habillage que les fiches des joueurs pour une intégration naturelle */
     background: rgb(0, 0, 0);
     border: 1px solid #c49e2d;
@@ -36,12 +45,15 @@ body {
     margin-bottom: 8px;
 }
 
-#boss-name {
+.boss-name {
     font-size: 2em;
     font-weight: 700;
     color: #FF4500; /* Orange Rouge */
     text-shadow: 2px 2px 4px black;
     margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .boss-hp-frame {
@@ -54,14 +66,14 @@ body {
     overflow: hidden;
 }
 
-#boss-hp-bar {
+.boss-hp-bar {
     height: 100%;
     background: linear-gradient(90deg, #8B0000, #FF0000);
     width: 100%;
     transition: width 0.5s ease-in-out;
 }
 
-#boss-hp-text {
+.boss-hp-text {
     position: absolute;
     top: 50%;
     left: 50%;
@@ -71,17 +83,21 @@ body {
     z-index: 2;
 }
 
+.boss-card .custom-stats-section {
+    text-align: left;
+}
+
 /* Animation de mort du Boss */
 .boss-dead {
     animation: bossDeath 2s forwards;
 }
 
 @keyframes bossDeath {
-    0% { transform: translateX(-50%) scale(1); filter: hue-rotate(0deg); }
-    20% { transform: translateX(-55%) scale(1.1); filter: hue-rotate(90deg); }
-    40% { transform: translateX(-45%) scale(1.1); filter: hue-rotate(180deg); }
-    60% { transform: translateX(-55%) scale(1.1); filter: hue-rotate(270deg); opacity: 1; }
-    100% { transform: translateX(-50%) scale(0.8); opacity: 0; filter: grayscale(100%); }
+    0% { transform: scale(1); filter: hue-rotate(0deg); }
+    20% { transform: translateX(-5%) scale(1.1); filter: hue-rotate(90deg); }
+    40% { transform: translateX(5%) scale(1.1); filter: hue-rotate(180deg); }
+    60% { transform: translateX(-5%) scale(1.1); filter: hue-rotate(270deg); opacity: 1; }
+    100% { transform: scale(0.8); opacity: 0; filter: grayscale(100%); }
 }
 
 
@@ -343,3 +359,118 @@ body {
 .dice-group.d12 { color: #FFD700; }
 .dice-group.d4 { color: #FF69B4; }
 .dice-group.d100 { color: #A9A9A9; }
+
+
+/* --- Lancers : nom de la macro --- */
+.dice-label {
+    font-size: 1.1em;
+    color: #c49e2d;
+    font-style: italic;
+    margin-top: -4px;
+}
+
+/* --- Effet critique (d100 <= 5) --- */
+.dice-notification.critical {
+    border-color: #FFD700;
+    box-shadow: 0 0 25px #FFD700, 0 0 60px rgba(255, 69, 0, 0.7);
+    animation: fadeInOut 5s ease-in-out forwards, critGlow 0.6s ease-in-out 6 alternate;
+}
+
+.dice-notification.critical .dice-total-score {
+    color: #FFF3B0;
+    text-shadow: 0 0 10px #FF4500, 0 0 30px #FFD700, 0 0 60px #FF4500;
+    animation: critPop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+.crit-banner {
+    font-size: 1.8em;
+    font-weight: 700;
+    letter-spacing: 3px;
+    color: #FF4500;
+    text-shadow: 0 0 8px #FFD700, 2px 2px 4px black;
+    animation: critPop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) 0.1s both;
+}
+
+@keyframes critGlow {
+    from { box-shadow: 0 0 25px #FFD700, 0 0 60px rgba(255, 69, 0, 0.7); }
+    to   { box-shadow: 0 0 45px #FFD700, 0 0 100px rgba(255, 69, 0, 0.9); }
+}
+
+@keyframes critPop {
+    0%   { transform: scale(0.2); opacity: 0; }
+    100% { transform: scale(1); opacity: 1; }
+}
+
+/* Explosion centrée sur la zone des dés */
+.crit-burst {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    z-index: 99; /* juste sous la notification de dés */
+    pointer-events: none;
+}
+
+.crit-flash {
+    position: absolute;
+    width: 900px;
+    height: 900px;
+    left: -450px;
+    top: -450px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 245, 200, 0.95) 0%, rgba(255, 140, 0, 0.6) 30%, rgba(255, 69, 0, 0) 65%);
+    animation: critFlash 0.9s ease-out forwards;
+}
+
+.crit-ring {
+    position: absolute;
+    width: 200px;
+    height: 200px;
+    left: -100px;
+    top: -100px;
+    border-radius: 50%;
+    border: 6px solid #FFD700;
+    box-shadow: 0 0 30px #FF4500;
+    animation: critRing 1s ease-out forwards;
+}
+
+.crit-particle {
+    position: absolute;
+    width: var(--size);
+    height: var(--size);
+    left: calc(var(--size) / -2);
+    top: calc(var(--size) / -2);
+    border-radius: 50%;
+    background: radial-gradient(circle, #FFF8DC, #FFD700 40%, #FF4500);
+    box-shadow: 0 0 10px #FF8C00;
+    animation: critParticle 1.4s cubic-bezier(0.1, 0.8, 0.3, 1) forwards;
+}
+
+@keyframes critFlash {
+    0%   { transform: scale(0.1); opacity: 1; }
+    100% { transform: scale(1.2); opacity: 0; }
+}
+
+@keyframes critRing {
+    0%   { transform: scale(0.2); opacity: 1; }
+    100% { transform: scale(5); opacity: 0; }
+}
+
+@keyframes critParticle {
+    0%   { transform: translate(0, 0) scale(1); opacity: 1; }
+    70%  { opacity: 1; }
+    100% { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; }
+}
+
+/* Secousse de tout l'overlay */
+.screen-shake {
+    animation: screenShake 0.7s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes screenShake {
+    10%, 90% { transform: translate(-2px, 1px); }
+    20%, 80% { transform: translate(4px, -2px); }
+    30%, 50%, 70% { transform: translate(-8px, 4px) rotate(-0.5deg); }
+    40%, 60% { transform: translate(8px, -4px) rotate(0.5deg); }
+}

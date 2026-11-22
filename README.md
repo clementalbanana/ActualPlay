@@ -10,10 +10,12 @@ Elle permet de connecter en temps réel les interfaces des **Joueurs**, du **Ma�
 *   **Fiche de Personnage :** Gestion des PV (Barre de vie) et de l'Or. L'armure et les autres compteurs facultatifs se gèrent via les statistiques personnalisées.
 *   **Statistiques Personnalisées :** Ajout dynamique de compteurs (Mana, Points de Ki, Munitions, etc.) via un formulaire intuitif.
 *   **Panier de Dés :** Système de "Dice Tray" permettant de préparer une poignée de dés (ex: 2d6 + 1d8) et de tout lancer en une fois.
+*   **Macros de Dés :** Le contenu du panier peut être enregistré comme macro (ex: « Attaque Épée » = 1d20 + 1d8 + 4) puis relancé en un clic. Les macros sont sauvegardées avec la fiche.
 *   **Sauvegarde de Session :** Le personnage est lié à la session du navigateur.
 
 ### 👑 Interface Maître du Jeu (MJ)
-*   **Gestion du Boss :** Contrôle en temps réel du nom et des PV du Boss affiché à l'écran.
+*   **Gestion des Boss :** Création de plusieurs boss (nom, PV, barres de stats perso), affichables ou masquables individuellement sur l'overlay.
+*   **Macros de Dés :** Préréglages de jets du MJ, sauvegardés dans `data/gm-macros.json`.
 *   **Lancer de Dés MJ :** Panier de dés identique aux joueurs pour les jets du MJ.
 *   **Projection d'Images :** Upload et affichage d'images (PNJ, Lieux, Indices) directement sur l'overlay.
 *   **Journal des Logs :** Historique de tous les lancers de dés effectués par les joueurs et le MJ.
@@ -21,7 +23,8 @@ Elle permet de connecter en temps réel les interfaces des **Joueurs**, du **Ma�
 ### 📺 Overlay (Stream)
 *   **Design Transparent :** Fond transparent prêt à être intégré comme "Source Navigateur" dans OBS.
 *   **Mise à jour Temps Réel :** Les barres de vie et stats bougent instantanément.
-*   **Notifications de Dés :** Affichage visuel des résultats de dés (Total + Détails) au centre de l'écran.
+*   **Notifications de Dés :** Affichage visuel des résultats de dés (Total + Détails) au centre de l'écran, avec le nom de la macro utilisée.
+*   **Effets Critiques :** Sur un critique (un d100 qui fait 5 ou moins), explosion de particules, flash et secousse de l'écran.
 *   **Affichage Dynamique :** Les fiches des joueurs s'ajoutent et se retirent automatiquement selon la connexion.
 
 ## 🚀 Installation

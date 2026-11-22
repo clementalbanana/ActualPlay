@@ -8,6 +8,8 @@ import os from 'os';
 // polluer data/characters.json. Doit être défini AVANT le chargement du serveur.
 const tmpCharactersFile = path.join(os.tmpdir(), `characters-test-${Date.now()}.json`);
 process.env.CHARACTERS_FILE = tmpCharactersFile;
+const tmpGmMacrosFile = path.join(os.tmpdir(), `gm-macros-test-${Date.now()}.json`);
+process.env.GM_MACROS_FILE = tmpGmMacrosFile;
 
 const { server } = await import('../server.js'); // import dynamique : après la variable d'env
 const auth = (await import('../auth.js')).default;
@@ -32,6 +34,7 @@ describe('Server Tests', () => {
     return new Promise((resolve) => {
       server.close(() => {
         try { fs.unlinkSync(tmpCharactersFile); } catch (e) { /* déjà absent */ }
+        try { fs.unlinkSync(tmpGmMacrosFile); } catch (e) { /* déjà absent */ }
         resolve();
       });
     });
@@ -297,6 +300,100 @@ describe('Server Tests', () => {
         });
       });
 
+      clientSocket.emit('claimCharacter', charName);
+    });
+  });
+
+  it('gère plusieurs boss avec des stats perso (ajout, mise à jour, suppression)', () => {
+    return new Promise((resolve) => {
+      let step = 0;
+      let ids = [];
+      clientSocket.on('gameStateUpdate', (gameState) => {
+        const bosses = gameState.bosses.filter(b => b.name.startsWith('TestBoss'));
+        if (step === 0 && bosses.length === 2) {
+          step = 1;
+          ids = bosses.map(b => b.id);
+          expect(bosses[0].visible).toBe(true);
+          clientSocket.emit('updateBoss', {
+            id: ids[1], hp: 3,
+            customStats: [{ name: 'Rage', current: 99, max: 10, color: '#ff0000' }, null]
+          });
+        } else if (step === 1 && bosses[1].customStats.length === 1) {
+          step = 2;
+          expect(bosses[1].hp).toBe(3);
+          expect(bosses[1].customStats[0]).toEqual({ name: 'Rage', current: 10, max: 10, color: '#ff0000' });
+          expect(bosses[0].customStats).toEqual([]);
+          clientSocket.emit('removeBoss', ids[0]);
+        } else if (step === 2 && bosses.length === 1) {
+          expect(bosses[0].id).toBe(ids[1]);
+          resolve();
+        }
+      });
+      clientSocket.emit('addBoss', { name: 'TestBoss A', hp: 50, maxHp: 50 });
+      clientSocket.emit('addBoss', { name: 'TestBoss B' });
+    });
+  });
+
+  // Avec Math.random() = r, un dé à N faces donne floor(r * N) + 1.
+  const rollWith = (random, payload) => {
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(random);
+    return new Promise((resolve) => {
+      clientSocket.on('diceRolled', (data) => {
+        spy.mockRestore();
+        resolve(data);
+      });
+      clientSocket.emit('rollDice', { player: 'MJ', modifier: 0, ...payload });
+    });
+  };
+
+  it('signale un critique (d100 <= 5) et transmet le nom de la macro', async () => {
+    const data = await rollWith(0.04, { // d100 -> 5, d8 -> 1
+      dice: [{ type: 'd100', qty: 1 }, { type: 'd8', qty: 1 }], modifier: 4, label: 'Attaque Épée'
+    });
+    expect(data.critical).toBe(true);
+    expect(data.label).toBe('Attaque Épée');
+    expect(data.total).toBe(5 + 1 + 4);
+  });
+
+  it("un d100 à 6 n'est pas critique", async () => {
+    const data = await rollWith(0.05, { dice: [{ type: 'd100', qty: 1 }] }); // d100 -> 6
+    expect(data.critical).toBe(false);
+  });
+
+  it("un 20 sur un d20 n'est pas critique", async () => {
+    const data = await rollWith(0.99, { dice: [{ type: 'd20', qty: 1 }] }); // d20 -> 20
+    expect(data.critical).toBe(false);
+  });
+
+  it('sauvegarde les macros du MJ (nettoyées) sur disque', () => {
+    return new Promise((resolve) => {
+      clientSocket.on('gmMacros', (macros) => {
+        expect(macros).toEqual([{ name: 'Attaque Épée', dice: [{ type: 'd20', qty: 1 }, { type: 'd8', qty: 1 }], modifier: 4 }]);
+        expect(JSON.parse(fs.readFileSync(tmpGmMacrosFile, 'utf-8'))).toEqual(macros);
+        resolve();
+      });
+      clientSocket.emit('saveGmMacros', [
+        { name: 'Attaque Épée', dice: [{ type: 'd20', qty: 1 }, { type: 'd8', qty: 1 }, { type: 'd7', qty: 2 }], modifier: 4 },
+        { name: '', dice: [{ type: 'd6', qty: 1 }], modifier: 0 },
+        { name: 'Vide', dice: [], modifier: 0 }
+      ]);
+    });
+  });
+
+  it("enregistre les macros d'un joueur avec sa fiche", () => {
+    return new Promise((resolve) => {
+      const charName = 'MacroHero';
+      clientSocket.on('claimSuccess', () => {
+        clientSocket.emit('updateStats', {
+          hp_current: 10, hp_max: 10, gold: 0,
+          macros: [{ name: 'Boule de feu', dice: [{ type: 'd6', qty: 8 }], modifier: 0 }]
+        });
+        setTimeout(() => {
+          const saved = JSON.parse(fs.readFileSync(tmpCharactersFile, 'utf-8')).find(c => c.name === charName);
+          expect(saved.macros).toEqual([{ name: 'Boule de feu', dice: [{ type: 'd6', qty: 8 }], modifier: 0 }]);
+          resolve();
+        }, 100);
+      });
       clientSocket.emit('claimCharacter', charName);
     });
   });

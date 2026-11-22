@@ -45,6 +45,7 @@ const customStatsList = document.getElementById('custom-stats-list');
 let characterClaimed = false;
 let diceBasket = [];
 let customStats = [];
+let macros = [];
 
 // --- Fonctions Utilitaires ---
 function debounce(func, delay = 300) {
@@ -143,21 +144,24 @@ function rollDiceBasket() {
     if (!characterClaimed) return alert("Veuillez choisir un nom de personnage.");
     if (diceBasket.length === 0) return;
 
-    const dicePayload = [];
-    let constantModifier = 0;
-    const diceCounts = {};
-
-    diceBasket.forEach(item => {
-        if (item.type === 'die') diceCounts[item.value] = (diceCounts[item.value] || 0) + 1;
-        else constantModifier += item.value;
-    });
-
-    Object.keys(diceCounts).forEach(type => dicePayload.push({ type, qty: diceCounts[type] }));
-
-    socket.emit('rollDice', { dice: dicePayload, modifier: constantModifier });
+    const { dice, modifier } = DiceMacros.basketToRoll(diceBasket);
+    socket.emit('rollDice', { dice, modifier });
     diceBasket = [];
     updateDiceTrayUI();
 }
+
+// --- Macros (préréglages de jets, sauvegardées avec la fiche) ---
+const macrosUI = DiceMacros.mount(document.getElementById('macros-section'), {
+    getBasket: () => diceBasket,
+    onRoll: (macro) => {
+        if (!characterClaimed) return alert("Veuillez choisir un nom de personnage.");
+        socket.emit('rollDice', { dice: macro.dice, modifier: macro.modifier, label: macro.name });
+    },
+    onChange: (newMacros) => {
+        macros = newMacros;
+        sendStatsUpdate();
+    }
+});
 
 // --- Événements du Panier ---
 [trayContainers.mobile.roll, trayContainers.desktop.roll].forEach(btn => {
@@ -192,6 +196,10 @@ function updateForm(player) {
         customStats = player.customStats;
         renderCustomStats();
     }
+    if (player.macros) {
+        macros = player.macros;
+        macrosUI.render(macros);
+    }
 }
 
 const sendStatsUpdate = debounce(() => {
@@ -204,6 +212,7 @@ const sendStatsUpdate = debounce(() => {
             hp_max: hpMaxInput.value,
             gold: goldInput.value,
             customStats: customStats,
+            macros: macros,
             isPublic: isPublicInput.checked,
             googleDocId: googleDocInput.value
         });
@@ -548,7 +557,8 @@ socket.on('diceRolled', (data) => {
     li.innerHTML = `
         <div class="flex justify-between items-center">
             <span class="font-bold text-indigo-400 truncate mr-2" style="max-width: 80px;">${data.player}</span>
-            <span class="text-gray-400 italic flex-1 truncate text-right mr-3" title="${details}">${details}</span>
+            ${data.critical ? '<span class="text-[10px] font-black bg-yellow-500 text-black px-1 rounded mr-2">CRITIQUE</span>' : ''}
+            <span class="text-gray-400 italic flex-1 truncate text-right mr-3" title="${details}">${data.label ? `${DiceMacros.escapeHtml(data.label)} · ` : ''}${details}</span>
             <span class="font-black text-yellow-400 text-sm">Total: ${data.total}</span>
         </div>
     `;

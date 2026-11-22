@@ -41,24 +41,13 @@
         <div class="lg:col-span-2 space-y-6">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <!-- Boss -->
-                <div class="bg-gray-900 rounded-2xl shadow-xl p-6 border border-gray-700">
-                    <h2 class="text-sm font-black text-indigo-400 uppercase tracking-widest border-b border-gray-800 pb-3 mb-4">Contrôle du Boss</h2>
-                    <div class="space-y-4">
-                        <div>
-                            <label class="text-[10px] uppercase font-bold text-gray-500">Nom de l'entité</label>
-                            <input type="text" id="boss_name" class="mt-1 block w-full bg-gray-800 border border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500">
-                        </div>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <label class="text-[10px] uppercase font-bold text-gray-500">PV Actuels</label>
-                                <input type="number" id="boss_hp_current" class="mt-1 block w-full bg-gray-800 border border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500">
-                            </div>
-                            <div>
-                                <label class="text-[10px] uppercase font-bold text-gray-500">PV Max</label>
-                                <input type="number" id="boss_hp_max" class="mt-1 block w-full bg-gray-800 border border-gray-700 rounded-xl py-3 px-4 focus:ring-2 focus:ring-indigo-500">
-                            </div>
-                        </div>
+                <div class="md:col-span-2 bg-gray-900 rounded-2xl shadow-xl p-6 border border-gray-700">
+                    <div class="flex justify-between items-center border-b border-gray-800 pb-3 mb-4">
+                        <h2 class="text-sm font-black text-indigo-400 uppercase tracking-widest">Contrôle des Boss</h2>
+                        <button id="btn-add-boss" class="bg-green-600 hover:bg-green-700 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-sm active:scale-95 transition-all">Ajouter un boss</button>
                     </div>
+                    <p id="empty-boss-msg" class="text-gray-600 italic text-xs">Aucun boss. Cliquez sur « Ajouter un boss » pour en créer un.</p>
+                    <div id="boss-list" class="grid grid-cols-1 xl:grid-cols-2 gap-4"></div>
                 </div>
 
                 <!-- Joueurs -->
@@ -112,6 +101,11 @@
                         <button id="btn-clear-tray" class="bg-red-600 hover:bg-red-700 px-6 rounded-xl transition-all active:scale-95">Vider</button>
                     </div>
                 </div>
+
+                <div class="mt-6">
+                    <p class="text-[10px] uppercase font-bold text-gray-500 tracking-tighter mb-2">Macros</p>
+                    <div id="macros-section"></div>
+                </div>
             </div>
 
             <div class="bg-gray-900 rounded-2xl shadow-xl p-6 border border-gray-700">
@@ -158,12 +152,14 @@
         <button data-dice="10" class="dice-btn-gm flex-shrink-0 touch-btn bg-teal-600 rounded-xl font-bold snap-center w-14 h-14">d10</button>
         <button data-dice="12" class="dice-btn-gm flex-shrink-0 touch-btn bg-teal-600 rounded-xl font-bold snap-center w-14 h-14">d12</button>
         <button data-dice="20" class="dice-btn-gm flex-shrink-0 touch-btn bg-teal-600 rounded-xl font-bold snap-center w-14 h-14 text-lg">d20</button>
+        <button data-dice="100" class="dice-btn-gm flex-shrink-0 touch-btn bg-teal-600 rounded-xl font-bold snap-center w-14 h-14">d100</button>
         <button data-mod="1" class="mod-btn-gm flex-shrink-0 touch-btn bg-orange-600 rounded-xl font-bold snap-center w-14 h-14">+1</button>
         <button data-mod="-1" class="mod-btn-gm flex-shrink-0 touch-btn bg-orange-600 rounded-xl font-bold snap-center w-14 h-14">-1</button>
     </div>
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script src="macros.js"></script>
 <script src="gm.js"></script>
 </body>
 </html>
