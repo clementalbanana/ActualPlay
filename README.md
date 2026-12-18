@@ -9,6 +9,7 @@ Elle permet de connecter en temps réel les interfaces des **Joueurs**, du **Ma�
 ### 🛡️ Interface Joueur
 *   **Fiche de Personnage :** Gestion des PV (Barre de vie) et de l'Or. L'armure et les autres compteurs facultatifs se gèrent via les statistiques personnalisées.
 *   **Statistiques Personnalisées :** Ajout dynamique de compteurs (Mana, Points de Ki, Munitions, etc.) via un formulaire intuitif.
+*   **Caractéristiques :** Force, Dextérité, Intelligence, Sagesse et Charisme (plus celles ajoutées par le joueur), de 0 à 100. Le bouton « Lancer » tire 1d100 : le jet est réussi si le dé est inférieur ou égal à la caractéristique. Le verdict s'affiche dans l'historique, l'overlay ne montre que le dé et le total.
 *   **Panier de Dés :** Système de "Dice Tray" permettant de préparer une poignée de dés (ex: 2d6 + 1d8) et de tout lancer en une fois.
 *   **Macros de Dés :** Le contenu du panier peut être enregistré comme macro (ex: « Attaque Épée » = 1d20 + 1d8 + 4) puis relancé en un clic. Les macros sont sauvegardées avec la fiche.
 *   **Sauvegarde de Session :** Le personnage est lié à la session du navigateur.
@@ -65,6 +66,19 @@ Le mot de passe se configure via la variable d'environnement `APP_PASSWORD`
 
 ```bash
 APP_PASSWORD="MonMotDePasse" node server.js
+```
+
+### 💾 Sauvegarde des données
+
+Les fiches, les macros, les boss, l'image projetée et les images uploadées sont
+enregistrés sur le disque du serveur (`data/` et `public/images/`).
+
+Chez un hébergeur en ligne, ce disque est souvent effacé à chaque redémarrage ou
+déploiement. Il faut alors ajouter un **disque persistant** (volume) et indiquer
+son chemin dans la variable `DATA_DIR` : tout y sera enregistré, images comprises.
+
+```bash
+DATA_DIR=/var/data node server.js
 ```
 
 ### 📄 Import depuis Google Docs
