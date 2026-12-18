@@ -45,7 +45,10 @@ const customStatsList = document.getElementById('custom-stats-list');
 let characterClaimed = false;
 let diceBasket = [];
 let customStats = [];
+let characteristics = [];
 let macros = [];
+// Vrai tant qu'une modification locale n'a pas été envoyée au serveur.
+let hasUnsentChanges = false;
 
 // --- Fonctions Utilitaires ---
 function debounce(func, delay = 300) {
@@ -196,28 +199,40 @@ function updateForm(player) {
         customStats = player.customStats;
         renderCustomStats();
     }
+    if (player.characteristics) {
+        characteristics = player.characteristics;
+        renderCharacteristics();
+    }
     if (player.macros) {
         macros = player.macros;
         macrosUI.render(macros);
     }
 }
 
-const sendStatsUpdate = debounce(() => {
+function sendStatsNow() {
     // Vérifier si tous les champs sont valides avant d'envoyer
     const areInputsValid = allInputs.every(input => validateInput(input));
 
     if (characterClaimed && areInputsValid) {
+        hasUnsentChanges = false;
         socket.emit('updateStats', {
             hp_current: hpCurrentInput.value,
             hp_max: hpMaxInput.value,
             gold: goldInput.value,
             customStats: customStats,
+            characteristics: characteristics,
             macros: macros,
             isPublic: isPublicInput.checked,
             googleDocId: googleDocInput.value
         });
     }
-});
+}
+const sendStatsDebounced = debounce(sendStatsNow);
+
+function sendStatsUpdate() {
+    hasUnsentChanges = true;
+    sendStatsDebounced();
+}
 
 isPublicInput.onchange = () => {
     if (characterClaimed) sendStatsUpdate();
@@ -359,6 +374,94 @@ socket.on('googleDocImportResult', (result) => {
     renderImportSummary(result.changes || [], result.warnings || []);
 });
 
+// --- Caractéristiques ---
+const DEFAULT_CHARACTERISTICS = ['Force', 'Dextérité', 'Intelligence', 'Sagesse', 'Charisme'];
+const characsList = document.getElementById('characs-list');
+const addCharacForm = document.getElementById('add-charac-form');
+const newCharacName = document.getElementById('new-charac-name');
+const newCharacValue = document.getElementById('new-charac-value');
+const characError = document.getElementById('charac-error');
+
+// Entier borné saisi dans un champ, ou null si la saisie n'est pas un nombre.
+function readBoundedInt(input, min, max) {
+    const value = parseInt(input.value, 10);
+    return isNaN(value) ? null : Math.min(max, Math.max(min, value));
+}
+
+function renderCharacteristics() {
+    characsList.innerHTML = characteristics.map((charac, index) => {
+        const name = DiceMacros.escapeHtml(charac.name);
+        const deleteBtn = DEFAULT_CHARACTERISTICS.includes(charac.name) ? '' :
+            `<button data-charac-action="delete" data-index="${index}" class="text-red-400 px-2 py-1 text-xs font-bold active:scale-90" aria-label="Supprimer ${name}" title="Supprimer">✕</button>`;
+        return `
+        <div class="flex items-center gap-2 bg-gray-800 p-3 rounded-xl border border-gray-700">
+            <span class="flex-1 min-w-0 truncate text-sm font-bold text-gray-200" title="${name}">${name}</span>
+            ${deleteBtn}
+            <input type="number" min="0" max="100" data-index="${index}" value="${charac.value}" aria-label="Valeur de ${name}" class="w-16 bg-gray-700 border border-gray-600 rounded-md py-2 px-1 text-white text-base text-center focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <button data-charac-action="roll" data-index="${index}" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold py-3 px-3 rounded-lg active:scale-95 transition-transform" aria-label="Lancer le dé pour ${name}">Lancer</button>
+        </div>`;
+    }).join('');
+}
+
+characsList.addEventListener('change', (e) => {
+    const charac = characteristics[parseInt(e.target.dataset.index, 10)];
+    if (!charac) return;
+    const value = readBoundedInt(e.target, 0, 100);
+    if (value !== null) charac.value = value;
+    e.target.value = charac.value;
+    if (value !== null) sendStatsUpdate();
+});
+
+characsList.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-charac-action]');
+    if (!btn) return;
+    const index = parseInt(btn.dataset.index, 10);
+    if (btn.dataset.characAction === 'delete') {
+        if (!confirm('Supprimer cette caractéristique ?')) return;
+        characteristics.splice(index, 1);
+        renderCharacteristics();
+        sendStatsUpdate();
+        return;
+    }
+    if (!characterClaimed) return alert("Veuillez choisir un nom de personnage.");
+    // Envoi immédiat des valeurs : le jet ne doit pas utiliser une valeur
+    // périmée si le joueur vient tout juste de la modifier.
+    socket.emit('updateStats', { characteristics });
+    socket.emit('rollCharacteristic', characteristics[index].name);
+});
+
+function showCharacError(message) {
+    characError.textContent = message;
+    characError.classList.toggle('hidden', !message);
+}
+
+function closeCharacForm() {
+    addCharacForm.classList.add('hidden');
+    newCharacName.value = '';
+    newCharacValue.value = '';
+    showCharacError('');
+}
+
+document.getElementById('btn-add-charac').onclick = () => {
+    if (!characterClaimed) return alert("Veuillez choisir un nom de personnage.");
+    addCharacForm.classList.remove('hidden');
+    newCharacName.focus();
+};
+document.getElementById('btn-cancel-charac').onclick = closeCharacForm;
+document.getElementById('btn-confirm-charac').onclick = () => {
+    const name = newCharacName.value.trim();
+    const value = readBoundedInt(newCharacValue, 0, 100);
+    if (!name || value === null) return showCharacError('Indiquez un nom et une valeur entre 0 et 100.');
+    if (characteristics.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+        return showCharacError('Cette caractéristique existe déjà.');
+    }
+    if (characteristics.length >= 30) return showCharacError('Maximum 30 caractéristiques.');
+    characteristics.push({ name, value });
+    renderCharacteristics();
+    sendStatsUpdate();
+    closeCharacForm();
+};
+
 function renderCustomStats() {
     customStatsList.innerHTML = '';
     customStats.forEach((stat, index) => {
@@ -384,13 +487,16 @@ function renderCustomStats() {
                 </button>
             </div>
             <div class="relative w-full h-6 bg-gray-900 rounded-full overflow-hidden border border-gray-600 mb-4 shadow-inner">
-                <div class="absolute top-0 left-0 h-full transition-all duration-500 ease-out" style="width: ${percentage}%; background-color: ${stat.color || '#4F46E5'}"></div>
-                <div class="absolute inset-0 flex items-center justify-center text-xs font-black text-white drop-shadow-md z-10">
+                <div class="stat-bar absolute top-0 left-0 h-full transition-all duration-500 ease-out" style="width: ${percentage}%; background-color: ${stat.color || '#4F46E5'}"></div>
+                <div class="stat-text absolute inset-0 flex items-center justify-center text-xs font-black text-white drop-shadow-md z-10">
                     ${stat.current} / ${stat.max}
                 </div>
             </div>
-            <div class="flex justify-center space-x-8">
+            <div class="flex justify-center items-center gap-2">
                 <button class="bg-gray-700 w-12 h-12 flex items-center justify-center rounded-xl text-lg font-black active:bg-gray-600 shadow-md" onclick="changeStat(${index}, -1)">-</button>
+                <input type="number" min="0" value="${stat.current}" onchange="setStatField(${index}, 'current', this)" aria-label="Valeur actuelle" class="w-20 h-12 bg-gray-700 border border-gray-600 rounded-md text-white text-base text-center focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <span class="text-gray-400 font-bold">/</span>
+                <input type="number" min="1" value="${stat.max}" onchange="setStatField(${index}, 'max', this)" aria-label="Valeur max" class="w-20 h-12 bg-gray-700 border border-gray-600 rounded-md text-white text-base text-center focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <button class="bg-gray-700 w-12 h-12 flex items-center justify-center rounded-xl text-lg font-black active:bg-gray-600 shadow-md" onclick="changeStat(${index}, 1)">+</button>
             </div>
         `;
@@ -470,6 +576,24 @@ window.changeStat = (idx, delta) => {
     }
 };
 
+// Saisie directe de la valeur actuelle ou du max. La carte est mise à jour sur
+// place : la regénérer ferait perdre le clic ou le focus qui a validé le champ.
+window.setStatField = (idx, field, input) => {
+    const stat = customStats[idx];
+    const value = field === 'max' ? readBoundedInt(input, 1, Infinity) : readBoundedInt(input, 0, stat.max);
+    if (value !== null) {
+        stat[field] = value;
+        stat.current = Math.min(stat.current, stat.max);
+    }
+    const card = input.closest('.custom-stat-card');
+    const [currentInput, maxInput] = card.querySelectorAll('input[type="number"]');
+    currentInput.value = stat.current;
+    maxInput.value = stat.max;
+    card.querySelector('.stat-bar').style.width = `${(stat.current / stat.max) * 100}%`;
+    card.querySelector('.stat-text').textContent = `${stat.current} / ${stat.max}`;
+    if (value !== null) sendStatsUpdate();
+};
+
 window.deleteStat = (idx) => {
     if(confirm("Supprimer cette statistique ?")) {
         customStats.splice(idx, 1);
@@ -495,6 +619,7 @@ btnConfirmStat.onclick = () => {
 nameInput.onchange = () => {
     const characterName = nameInput.value.trim();
     if (characterName) {
+        claimRetries = 0; // choix manuel : une erreur doit s'afficher tout de suite
         socket.emit('claimCharacter', characterName);
         localStorage.setItem('jdr_playerName', characterName);
     }
@@ -509,15 +634,37 @@ allInputs.forEach(input => {
 
 socket.on('claimSuccess', (player) => {
     characterClaimed = true;
+    claimRetries = 0;
+    const sameCharacter = claimedPlayerId === player.id;
+    claimedPlayerId = player.id;
     nameInput.disabled = true;
     nameInput.classList.add('bg-gray-600');
+    if (sameCharacter && hasUnsentChanges) {
+        // Modifications faites pendant une coupure : on les envoie au lieu de
+        // les remplacer par l'ancienne version du serveur.
+        sendStatsUpdate();
+        return;
+    }
+    hasUnsentChanges = false;
     updateForm(player);
 });
 
-socket.on('claimError', (msg) => { alert(msg); characterClaimed = false; nameInput.value = ''; });
+socket.on('claimError', (msg) => {
+    characterClaimed = false;
+    // Après une coupure réseau, le serveur peut croire un moment que l'ancienne
+    // connexion contrôle encore le personnage : on réessaie avant d'abandonner.
+    if (claimRetries > 0) {
+        claimRetries--;
+        setTimeout(claimSavedCharacter, 5000);
+        return;
+    }
+    alert(msg);
+    nameInput.value = '';
+});
 
 socket.on('gameStateUpdate', (gameState) => {
-    if (!characterClaimed) return;
+    // Ne pas écraser une saisie en cours avec l'ancien état du serveur.
+    if (!characterClaimed || hasUnsentChanges) return;
     const myPlayer = gameState.players.find(p => p.name === nameInput.value);
     if (myPlayer) {
         if (hpCurrentInput.value != myPlayer.hp) {
@@ -560,6 +707,7 @@ socket.on('diceRolled', (data) => {
             ${data.critical ? '<span class="text-[10px] font-black bg-yellow-500 text-black px-1 rounded mr-2">CRITIQUE</span>' : ''}
             <span class="text-gray-400 italic flex-1 truncate text-right mr-3" title="${details}">${data.label ? `${DiceMacros.escapeHtml(data.label)} · ` : ''}${details}</span>
             <span class="font-black text-yellow-400 text-sm">Total: ${data.total}</span>
+            ${DiceMacros.outcomeHtml(data)}
         </div>
     `;
     diceLog.prepend(li);
@@ -579,13 +727,29 @@ socket.on('authRequired', () => {
 
 socket.on('disconnect', () => { characterClaimed = false; nameInput.disabled = false; nameInput.classList.remove('bg-gray-600'); });
 
-// Auto-claim from localStorage
-window.addEventListener('load', () => {
+// Reprise automatique du personnage, au chargement comme après une coupure :
+// sans cela, les modifications faites après une reconnexion seraient perdues.
+let claimRetries = 0;
+let claimedPlayerId = null;
+function claimSavedCharacter() {
     const savedName = localStorage.getItem('jdr_playerName');
-    if (savedName) {
+    if (savedName && socket.connected && !characterClaimed) {
         nameInput.value = savedName;
         socket.emit('claimCharacter', savedName);
     }
+}
+socket.on('connect', () => {
+    // Reconnexion : ~1 min d'essais, le temps que l'ancienne connexion expire.
+    claimRetries = claimedPlayerId === null ? 0 : 12;
+    claimSavedCharacter();
 });
+
+// Le navigateur peut garder la page quittée en veille, connexion comprise : le
+// personnage resterait « déjà contrôlé » au retour du joueur. On la libère donc.
+window.addEventListener('pagehide', () => {
+    if (hasUnsentChanges) sendStatsNow();
+    socket.disconnect();
+});
+window.addEventListener('pageshow', (e) => { if (e.persisted) socket.connect(); });
 
 updateDiceTrayUI();

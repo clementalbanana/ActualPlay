@@ -11,6 +11,17 @@ process.env.CHARACTERS_FILE = tmpCharactersFile;
 const tmpGmMacrosFile = path.join(os.tmpdir(), `gm-macros-test-${Date.now()}.json`);
 process.env.GM_MACROS_FILE = tmpGmMacrosFile;
 
+const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jdr-data-test-'));
+process.env.DATA_DIR = tmpDataDir;
+
+// État du MJ laissé par une "exécution précédente" du serveur.
+fs.mkdirSync(path.join(tmpDataDir, 'images'));
+fs.writeFileSync(path.join(tmpDataDir, 'images', 'carte.png'), 'png');
+fs.writeFileSync(path.join(tmpDataDir, 'gm-state.json'), JSON.stringify({
+  bosses: [{ id: 7, name: 'Dragon', hp: 0, maxHp: 80, visible: false, customStats: [] }],
+  currentImage: 'images/carte.png'
+}));
+
 const { server } = await import('../server.js'); // import dynamique : après la variable d'env
 const auth = (await import('../auth.js')).default;
 
@@ -35,6 +46,7 @@ describe('Server Tests', () => {
       server.close(() => {
         try { fs.unlinkSync(tmpCharactersFile); } catch (e) { /* déjà absent */ }
         try { fs.unlinkSync(tmpGmMacrosFile); } catch (e) { /* déjà absent */ }
+        fs.rmSync(tmpDataDir, { recursive: true, force: true });
         resolve();
       });
     });
@@ -396,5 +408,76 @@ describe('Server Tests', () => {
       });
       clientSocket.emit('claimCharacter', charName);
     });
+  });
+
+  const once = (event) => new Promise((resolve) => clientSocket.once(event, resolve));
+  const readGmState = () => JSON.parse(fs.readFileSync(path.join(tmpDataDir, 'gm-state.json'), 'utf-8'));
+
+  it("restaure les boss et l'image projetée au démarrage", async () => {
+    const image = once('imageDisplayed');
+    const state = once('gameStateUpdate');
+    clientSocket.disconnect().connect();
+    expect(await image).toBe('images/carte.png');
+    expect((await state).bosses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Dragon', hp: 0, maxHp: 80, visible: false })
+    ]));
+  });
+
+  it("enregistre les boss et les images uploadées dans DATA_DIR", async () => {
+    const updated = once('gameStateUpdate');
+    clientSocket.emit('addBoss', { name: 'Liche' });
+    await updated;
+    await vi.waitFor(() => expect(readGmState().bosses.map(b => b.name)).toContain('Liche'));
+
+    const form = new FormData();
+    form.append('image', new Blob(['contenu'], { type: 'image/png' }), 'tresor.png');
+    const res = await fetch(`http://localhost:${port}/upload`, { method: 'POST', body: form, headers: { Cookie: authCookie } });
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(path.join(tmpDataDir, 'images', 'tresor.png'))).toBe(true);
+    expect(await (await fetch(`http://localhost:${port}/images/tresor.png`)).text()).toBe('contenu');
+  });
+
+  it("deleteImage ne supprime rien hors du dossier d'images", async () => {
+    clientSocket.emit('deleteImage', '../gm-state.json');
+    clientSocket.emit('listImages');
+    await once('imageList');
+    await new Promise(r => setTimeout(r, 50));
+    expect(fs.existsSync(path.join(tmpDataDir, 'gm-state.json'))).toBe(true);
+  });
+
+  it('enregistre 0 PV et 0 or', async () => {
+    clientSocket.emit('claimCharacter', 'ZeroHero');
+    await once('claimSuccess');
+    clientSocket.emit('updateStats', { hp_current: 0, hp_max: 10, gold: 5 });
+    clientSocket.emit('updateStats', { gold: 0 });
+    await vi.waitFor(() => {
+      const saved = JSON.parse(fs.readFileSync(tmpCharactersFile, 'utf-8')).find(c => c.name === 'ZeroHero');
+      expect(saved).toMatchObject({ hp: 0, maxHp: 10, gold: 0 });
+    });
+  });
+
+  it('gère les caractéristiques et leurs jets (égalité = réussi)', async () => {
+    clientSocket.emit('claimCharacter', 'CaracHero');
+    const player = await once('claimSuccess');
+    expect(player.characteristics.map(c => c.name)).toEqual(['Force', 'Dextérité', 'Intelligence', 'Sagesse', 'Charisme']);
+
+    clientSocket.emit('updateStats', {
+      characteristics: [{ name: 'Force', value: 40 }, { name: 'Perception', value: 250 }, { name: '', value: 3 }]
+    });
+    const roll = async (random, name) => {
+      const spy = vi.spyOn(Math, 'random').mockReturnValue(random);
+      clientSocket.emit('rollCharacteristic', name);
+      const data = await once('diceRolled');
+      spy.mockRestore();
+      return data;
+    };
+    expect(await roll(0.395, 'Force')).toMatchObject({ player: 'CaracHero', label: 'Force', total: 40, success: true, critical: false });
+    expect(await roll(0.405, 'Force')).toMatchObject({ total: 41, success: false });
+    expect(await roll(0.995, 'Perception')).toMatchObject({ total: 100, success: true });
+
+    const saved = JSON.parse(fs.readFileSync(tmpCharactersFile, 'utf-8')).find(c => c.name === 'CaracHero');
+    expect(saved.characteristics).toHaveLength(6);
+    expect(saved.characteristics[0]).toEqual({ name: 'Force', value: 40 });
+    expect(saved.characteristics[5]).toEqual({ name: 'Perception', value: 100 });
   });
 });

@@ -74,6 +74,28 @@ app.post('/logout', (req, res) => {
     res.redirect('/');
 });
 
+// --- Stockage ---
+// Chez un hébergeur en ligne, le disque de l'appli est souvent effacé à chaque
+// redémarrage : DATA_DIR doit alors pointer vers un disque persistant, qui
+// contiendra à la fois les fiches, l'état du MJ et les images uploadées.
+const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
+const imageDir = process.env.DATA_DIR ? path.join(dataDir, 'images') : path.join(pagesDir, 'images');
+fs.mkdirSync(dataDir, { recursive: true });
+fs.mkdirSync(imageDir, { recursive: true });
+
+// Écriture via un fichier temporaire : un arrêt brutal en pleine écriture ne
+// peut pas laisser un JSON tronqué (et donc faire perdre toutes les fiches).
+function writeJson(file, value) {
+    try {
+        const tmpFile = `${file}.tmp`;
+        fs.writeFileSync(tmpFile, JSON.stringify(value, null, 2));
+        fs.renameSync(tmpFile, file);
+    } catch (err) {
+        console.error(`Erreur d'écriture de ${path.basename(file)}:`, err);
+    }
+}
+
+app.use('/images', express.static(imageDir));
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 // --- Routes des pages (le routing "fichier = URL" ne suffit plus depuis
@@ -86,12 +108,6 @@ app.get('/fiche', (req, res) => res.sendFile(path.join(pagesDir, 'fiche.html')))
 app.get('/index.html', (req, res) => res.redirect(301, '/create'));
 
 // --- Configuration de Multer pour l'upload d'images ---
-const imageDir = path.join(__dirname, 'public/images');
-
-if (!fs.existsSync(imageDir)){
-    fs.mkdirSync(imageDir, { recursive: true });
-}
-
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
         cb(null, imageDir);
@@ -164,16 +180,58 @@ function applyBossUpdate(boss, data) {
 }
 let claimedCharacters = {}; // socket.id -> player.id
 
+// --- Persistance de l'état du MJ (boss + image projetée) ---
+const gmStateFile = path.join(dataDir, 'gm-state.json');
+
+function loadGmState() {
+    try {
+        if (!fs.existsSync(gmStateFile)) return;
+        const saved = JSON.parse(fs.readFileSync(gmStateFile, 'utf-8'));
+        if (Array.isArray(saved.bosses)) gameState.bosses = saved.bosses.map(createBoss);
+        const image = saved.currentImage;
+        if (typeof image === 'string' && fs.existsSync(path.join(imageDir, path.basename(image)))) {
+            gameState.currentImage = image;
+        }
+    } catch (err) {
+        console.error('Erreur de lecture de gm-state.json:', err);
+    }
+}
+
+function persistGmState() {
+    writeJson(gmStateFile, { bosses: gameState.bosses, currentImage: gameState.currentImage });
+}
+
+loadGmState();
+
+// --- Caractéristiques (jets sous la caractéristique au d100) ---
+// Les cinq premières sont toujours présentes ; le joueur peut en ajouter.
+const DEFAULT_CHARACTERISTICS = ['Force', 'Dextérité', 'Intelligence', 'Sagesse', 'Charisme'];
+const DEFAULT_CHARACTERISTIC_VALUE = 50;
+const MAX_CHARACTERISTICS = 30;
+
+function sanitizeCharacteristics(list) {
+    const byName = new Map(); // nom en minuscules -> { name, value }
+    DEFAULT_CHARACTERISTICS.forEach(name => {
+        byName.set(name.toLowerCase(), { name, value: DEFAULT_CHARACTERISTIC_VALUE });
+    });
+    (Array.isArray(list) ? list : []).forEach((item) => {
+        if (!item || typeof item !== 'object') return;
+        const name = String(item.name || '').trim().slice(0, 40);
+        const value = parseInt(item.value, 10);
+        if (!name || isNaN(value)) return;
+        const key = name.toLowerCase();
+        if (!byName.has(key) && byName.size >= MAX_CHARACTERISTICS) return;
+        const known = byName.get(key);
+        byName.set(key, { name: known ? known.name : name, value: Math.min(100, Math.max(0, value)) });
+    });
+    return [...byName.values()];
+}
+
 // --- Persistance des fiches de personnages ---
 // Les personnages en jeu sont volatils (gameState.players), mais on garde une
 // copie sur disque pour : (1) restaurer une fiche quand le joueur revient,
 // (2) alimenter le portail public avec les fiches marquées "publiques".
-const dataDir = path.join(__dirname, 'data');
 const charactersFile = process.env.CHARACTERS_FILE || path.join(dataDir, 'characters.json');
-
-if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-}
 
 function loadSavedCharacters() {
     try {
@@ -188,15 +246,11 @@ function loadSavedCharacters() {
     return [];
 }
 
-// [{ id, name, hp, maxHp, gold, customStats, isPublic, googleDocId, description }]
+// [{ id, name, hp, maxHp, gold, customStats, characteristics, isPublic, googleDocId, description }]
 let savedCharacters = loadSavedCharacters();
 
 function persistCharacters() {
-    try {
-        fs.writeFileSync(charactersFile, JSON.stringify(savedCharacters, null, 2));
-    } catch (err) {
-        console.error('Erreur d\'écriture de characters.json:', err);
-    }
+    writeJson(charactersFile, savedCharacters);
 }
 
 function upsertSavedCharacter(player) {
@@ -207,6 +261,7 @@ function upsertSavedCharacter(player) {
         maxHp: player.maxHp,
         gold: player.gold,
         customStats: player.customStats || [],
+        characteristics: sanitizeCharacteristics(player.characteristics),
         isPublic: !!player.isPublic,
         googleDocId: player.googleDocId || null,
         description: player.description || '',
@@ -269,11 +324,7 @@ function loadGmMacros() {
 let gmMacros = loadGmMacros();
 
 function persistGmMacros() {
-    try {
-        fs.writeFileSync(gmMacrosFile, JSON.stringify(gmMacros, null, 2));
-    } catch (err) {
-        console.error('Erreur d\'écriture de gm-macros.json:', err);
-    }
+    writeJson(gmMacrosFile, gmMacros);
 }
 
 // Vue "publique" d'une fiche : uniquement les champs affichables, jamais de
@@ -418,6 +469,7 @@ io.on('connection', (socket) => {
                     name: saved.name,
                     hp: saved.hp, maxHp: saved.maxHp, gold: saved.gold,
                     customStats: saved.customStats || [],
+                    characteristics: sanitizeCharacteristics(saved.characteristics),
                     isPublic: !!saved.isPublic,
                     googleDocId: saved.googleDocId || null,
                     description: saved.description || '',
@@ -429,6 +481,7 @@ io.on('connection', (socket) => {
                     name: characterName,
                     hp: 10, maxHp: 10, gold: 0,
                     customStats: [],
+                    characteristics: sanitizeCharacteristics([]),
                     isPublic: false,
                     googleDocId: null,
                     description: '',
@@ -446,10 +499,19 @@ io.on('connection', (socket) => {
 
     socket.on('updateStats', guarded((playerData) => {
         const player = getPlayerBySocketId(socket.id);
-        if (!player) return;
-        player.hp = parseInt(playerData.hp_current, 10) || player.hp;
-        player.maxHp = parseInt(playerData.hp_max, 10) || player.maxHp;
-        player.gold = parseInt(playerData.gold, 10) || player.gold;
+        if (!player || !playerData || typeof playerData !== 'object') return;
+        // 0 est une valeur valide (0 PV, 0 or) : seul un champ absent ou non
+        // numérique conserve l'ancienne valeur.
+        const intOr = (raw, fallback) => {
+            const n = parseInt(raw, 10);
+            return isNaN(n) ? fallback : n;
+        };
+        player.hp = intOr(playerData.hp_current, player.hp);
+        player.maxHp = Math.max(1, intOr(playerData.hp_max, player.maxHp));
+        player.gold = intOr(playerData.gold, player.gold);
+        if (Array.isArray(playerData.characteristics)) {
+            player.characteristics = sanitizeCharacteristics(playerData.characteristics);
+        }
         if (playerData.customStats) player.customStats = playerData.customStats;
         if (Array.isArray(playerData.macros)) player.macros = sanitizeMacros(playerData.macros);
         if (typeof playerData.isPublic === 'boolean') player.isPublic = playerData.isPublic;
@@ -558,9 +620,28 @@ io.on('connection', (socket) => {
         io.emit('diceRolled', diceData);
     }));
 
+    // Jet de caractéristique : 1d100, réussi si le dé est inférieur ou égal.
+    socket.on('rollCharacteristic', guarded((name) => {
+        const player = getPlayerBySocketId(socket.id);
+        const characteristic = player && player.characteristics.find(c => c.name === name);
+        if (!characteristic) return;
+        const value = rollDie(100);
+        const success = value <= characteristic.value;
+        io.emit('diceRolled', {
+            player: player.name,
+            results: [{ type: 'd100', value }],
+            modifier: 0,
+            total: value,
+            critical: success && value <= 5,
+            label: characteristic.name,
+            success
+        });
+    }));
+
     // --- MODÉRATION MJ ---
     socket.on('addBoss', guarded((bossData) => {
         gameState.bosses.push(createBoss(bossData));
+        persistGmState();
         broadcastGameState();
     }));
 
@@ -568,11 +649,13 @@ io.on('connection', (socket) => {
         const boss = bossData && gameState.bosses.find(b => b.id === bossData.id);
         if (!boss) return;
         applyBossUpdate(boss, bossData);
+        persistGmState();
         broadcastGameState();
     }));
 
     socket.on('removeBoss', guarded((bossId) => {
         gameState.bosses = gameState.bosses.filter(b => b.id !== bossId);
+        persistGmState();
         broadcastGameState();
     }));
 
@@ -596,12 +679,16 @@ io.on('connection', (socket) => {
     }));
 
     socket.on('deleteImage', guarded((imageName) => {
+        // basename : on ne supprime jamais hors du dossier d'images.
+        imageName = path.basename(String(imageName || ''));
+        if (!imageName) return;
         const filePath = path.join(imageDir, imageName);
         if (fs.existsSync(filePath)) {
             fs.unlink(filePath, (err) => {
                 if (err) console.error("Erreur suppression:", err);
                 if (gameState.currentImage === `images/${imageName}`) {
                     gameState.currentImage = null;
+                    persistGmState();
                     io.emit('imageHidden');
                 }
                 io.emit('refreshImageList');
@@ -628,12 +715,14 @@ io.on('connection', (socket) => {
 
     socket.on('displayImage', guarded((imageUrl) => {
         gameState.currentImage = imageUrl;
+        persistGmState();
         io.emit('showImage', imageUrl);
         io.emit('imageDisplayed', imageUrl);
     }));
 
     socket.on('hideImage', guarded(() => {
         gameState.currentImage = null;
+        persistGmState();
         io.emit('hideImage');
         io.emit('imageHidden');
     }));

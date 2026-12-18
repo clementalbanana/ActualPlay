@@ -95,5 +95,13 @@ const DiceMacros = (() => {
         return { render };
     }
 
-    return { basketToRoll, formatRoll, mount, escapeHtml };
+    // Verdict d'un jet de caractéristique, vide pour les autres jets.
+    function outcomeHtml(roll) {
+        if (typeof roll.success !== 'boolean') return '';
+        return roll.success
+            ? '<span class="ml-2 text-xs font-black text-green-400">Réussi</span>'
+            : '<span class="ml-2 text-xs font-black text-red-400">Raté</span>';
+    }
+
+    return { basketToRoll, formatRoll, mount, escapeHtml, outcomeHtml };
 })();

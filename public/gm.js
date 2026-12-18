@@ -142,6 +142,26 @@ function createBossCard(boss) {
         renderBossStats(card, bosses[id]);
         emitBossUpdate(id, { customStats });
     };
+    // Saisie directe de la valeur ou du max. Mise à jour sur place : regénérer
+    // les barres ferait perdre le clic ou le focus qui a validé le champ.
+    const setBossStatField = (input, idx) => {
+        const customStats = bosses[id].customStats.map(s => ({ ...s }));
+        const stat = customStats[idx];
+        const value = parseInt(input.value, 10);
+        if (!isNaN(value)) {
+            if (input.dataset.statField === 'max') stat.max = Math.max(1, value);
+            else stat.current = Math.max(0, value);
+            stat.current = Math.min(stat.current, stat.max);
+        }
+        const row = input.closest('[data-stat-row]');
+        row.querySelector('[data-stat-field="current"]').value = stat.current;
+        row.querySelector('[data-stat-field="max"]').value = stat.max;
+        row.querySelector('[data-role="stat-bar"]').style.width = `${(stat.current / stat.max) * 100}%`;
+        if (isNaN(value)) return;
+        bosses[id].customStats = customStats;
+        card.dataset.stats = JSON.stringify(customStats);
+        emitBossUpdate(id, { customStats });
+    };
     statList.addEventListener('click', (e) => {
         const btn = e.target.closest('button[data-stat-action]');
         if (!btn) return;
@@ -155,8 +175,9 @@ function createBossCard(boss) {
         if (newVal >= 0 && newVal <= stat.max) editStats(stats => { stats[idx].current = newVal; });
     });
     statList.addEventListener('change', (e) => {
-        if (!e.target.matches('input[type="color"]')) return;
         const idx = parseInt(e.target.dataset.index, 10);
+        if (e.target.dataset.statField) return setBossStatField(e.target, idx);
+        if (!e.target.matches('input[type="color"]')) return;
         editStats(stats => { stats[idx].color = e.target.value; });
     });
 
@@ -165,10 +186,11 @@ function createBossCard(boss) {
 
 function renderBossStats(card, boss) {
     const statList = card.querySelector('[data-role="stat-list"]');
+    card.dataset.stats = JSON.stringify(boss.customStats);
     statList.innerHTML = boss.customStats.map((stat, index) => {
         const percentage = Math.min(100, Math.max(0, (stat.current / stat.max) * 100));
         return `
-        <div class="bg-gray-900 p-3 rounded-xl border border-gray-700">
+        <div data-stat-row class="bg-gray-900 p-3 rounded-xl border border-gray-700">
             <div class="flex justify-between items-center mb-2">
                 <div class="flex items-center gap-2">
                     <input type="color" data-index="${index}" value="${stat.color}">
@@ -179,8 +201,12 @@ function renderBossStats(card, boss) {
             <div class="flex items-center gap-2">
                 <button data-stat-action="dec" data-index="${index}" class="bg-gray-700 w-10 h-10 flex-shrink-0 flex items-center justify-center rounded-xl text-lg font-black active:bg-gray-600">-</button>
                 <div class="relative flex-grow h-8 bg-gray-800 rounded-full overflow-hidden border border-gray-700">
-                    <div class="absolute top-0 left-0 h-full transition-all duration-500 ease-out" style="width: ${percentage}%; background-color: ${stat.color}"></div>
-                    <div class="absolute inset-0 flex items-center justify-center text-xs font-black drop-shadow-md">${stat.current} / ${stat.max}</div>
+                    <div data-role="stat-bar" class="absolute top-0 left-0 h-full transition-all duration-500 ease-out" style="width: ${percentage}%; background-color: ${stat.color}"></div>
+                    <div class="absolute inset-0 flex items-center justify-center gap-1 text-xs font-black drop-shadow-md">
+                        <input type="number" min="0" data-stat-field="current" data-index="${index}" value="${stat.current}" aria-label="Valeur actuelle" class="w-14 bg-black bg-opacity-30 rounded text-center focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <span>/</span>
+                        <input type="number" min="1" data-stat-field="max" data-index="${index}" value="${stat.max}" aria-label="Valeur max" class="w-14 bg-black bg-opacity-30 rounded text-center focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </div>
                 </div>
                 <button data-stat-action="inc" data-index="${index}" class="bg-gray-700 w-10 h-10 flex-shrink-0 flex items-center justify-center rounded-xl text-lg font-black active:bg-gray-600">+</button>
             </div>
@@ -202,7 +228,8 @@ function updateBossCard(card, boss) {
     // Ne pas reconstruire les barres pendant qu'un sélecteur de couleur est ouvert
     const statList = card.querySelector('[data-role="stat-list"]');
     const active = document.activeElement;
-    if (!(statList.contains(active) && active.tagName === 'INPUT')) renderBossStats(card, boss);
+    const editing = statList.contains(active) && active.tagName === 'INPUT';
+    if (!editing && card.dataset.stats !== JSON.stringify(boss.customStats)) renderBossStats(card, boss);
 }
 
 function updateBosses(serverBosses) {
@@ -345,7 +372,9 @@ function uploadFiles(files) {
     const promises = Array.from(files).map(file => {
         const formData = new FormData();
         formData.append('image', file);
-        return fetch('/upload', { method: 'POST', body: formData });
+        return fetch('/upload', { method: 'POST', body: formData }).then(res => {
+            if (!res.ok) throw new Error(`Upload refusé (${res.status})`);
+        });
     });
 
     Promise.all(promises).then(() => {
@@ -438,7 +467,7 @@ socket.on('diceRolled', (data) => {
     if (data.modifier !== 0) details += (data.modifier > 0 ? ` + ${data.modifier}` : ` - ${Math.abs(data.modifier)}`);
     const label = data.label ? ` <span class="text-gray-300">« ${escapeHtml(data.label)} »</span>` : '';
     const crit = data.critical ? ` <span class="text-[10px] font-black bg-yellow-500 text-black px-1 rounded">CRITIQUE</span>` : '';
-    li.innerHTML = `<span class="font-bold text-indigo-400">${data.player}</span>${label} : <span class="font-bold text-yellow-400">Total ${data.total}</span>${crit} <span class="text-[10px] text-gray-400">(${details})</span>`;
+    li.innerHTML = `<span class="font-bold text-indigo-400">${data.player}</span>${label} : <span class="font-bold text-yellow-400">Total ${data.total}</span>${DiceMacros.outcomeHtml(data)}${crit} <span class="text-[10px] text-gray-400">(${details})</span>`;
     document.getElementById('dice-log').prepend(li);
 });
 
